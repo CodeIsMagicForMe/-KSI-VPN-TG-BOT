@@ -60,36 +60,39 @@ async def submenu_fsm_cancel(message: Message, state: FSMContext = None):
 
 
 @user_authorized_mw.authorized_only()
+@throttling_mw.antiflood(rate_limit=2)
 async def sub_renewal_fsm_start(message: Message):
-    """Start FSM for subscription renewal and show subscription renewal keyboard."""
-    # if subscription is free for client
+    """Запускаем меню продления подписки."""
     if await postgres_dbms.is_subscription_free(message.from_user.id):
         await message.answer(loc.auth.msgs['sub_renewal_free'], parse_mode='HTML')
         return
-    
-    await user_authorized_fsm.PaymentMenu.menu.set()
-    await message.answer(loc.auth.msgs['go_sub_renewal_menu'], parse_mode='HTML', reply_markup=user_authorized_kb.sub_renewal)
 
+    await user_authorized_fsm.PaymentMenu.menu.set()
+    await message.answer(
+        loc.auth.msgs['go_sub_renewal_menu'],
+        parse_mode='HTML',
+        reply_markup=user_authorized_kb.sub_renewal,
+    )
 
 @user_authorized_mw.authorized_only()
 @throttling_mw.antiflood(rate_limit=2)
 async def sub_renewal_months_1(message: Message, state: FSMContext):
-    """Create subscription renewal payment for 1 month."""
-    await internal_functions.sub_renewal(message, state, months_number=1, discount=0.)
+    """Продление на 1 месяц."""
+    await internal_functions.sub_renewal(message, state, months_number=1, discount=0.0)
 
 
 @user_authorized_mw.authorized_only()
 @throttling_mw.antiflood(rate_limit=2)
 async def sub_renewal_months_3(message: Message, state: FSMContext):
-    """Create subscription renewal payment for 3 months."""
-    await internal_functions.sub_renewal(message, state, months_number=3, discount=.1)
+    """Продление на 3 месяца."""
+    await internal_functions.sub_renewal(message, state, months_number=3, discount=0.1)
 
 
 @user_authorized_mw.authorized_only()
 @throttling_mw.antiflood(rate_limit=2)
 async def sub_renewal_months_12(message: Message, state: FSMContext):
-    """Create subscription renewal payment for 12 months."""
-    await internal_functions.sub_renewal(message, state, months_number=12, discount=.15)
+    """Продление на 12 месяцев."""
+    await internal_functions.sub_renewal(message, state, months_number=12, discount=0.15)
 
 
 @user_authorized_mw.authorized_only()

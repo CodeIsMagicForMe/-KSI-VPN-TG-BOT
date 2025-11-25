@@ -5,20 +5,17 @@ from aiogram.types import (
     MediaGroup,
     ReplyKeyboardMarkup,
     InlineKeyboardMarkup,
-    LabeledPrice,
+    LabeledPrice,  # ← ОБЯЗАТЕЛЬНО!
 )
-
 from aiogram.dispatcher import FSMContext
 from aiogram.utils.exceptions import MessageToDeleteNotFound, WrongFileIdentifier, ChatNotFound
 from src.keyboards import user_authorized_kb, admin_kb
 from src.states import user_authorized_fsm
 from src.database import postgres_dbms
-from src.services import localization as loc   # ← ВАЖНО: services, не localizations
-from bot_init import bot, ADMIN_ID            # ← без YOOMONEY_TOKEN
+from src.services import localization as loc
+from bot_init import bot, ADMIN_ID
 
-
-
-async def sub_renewal(message, state: FSMContext, months_number: int, discount: float):
+async def sub_renewal(message: Message, state: FSMContext, months_number: int, discount: float):
     """
     Создать платёж Stars на продление подписки и отправить invoice пользователю.
 
@@ -48,7 +45,7 @@ async def sub_renewal(message, state: FSMContext, months_number: int, discount: 
         )
     ]
 
-    # переводим FSM в состояние ожидания оплаты (как у тебя сейчас логика "проверить оплату")
+    # переводим FSM в состояние ожидания оплаты
     await user_authorized_fsm.PaymentMenu.verification.set()
     await message.answer(
         loc.internal.msgs["invoice_created"],
