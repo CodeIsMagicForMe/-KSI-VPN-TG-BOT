@@ -1,16 +1,25 @@
 import random
 from decimal import Decimal
+from io import BytesIO
+
 from aiogram import Dispatcher
-from aiogram.types import Message, CallbackQuery, MediaGroup
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    MediaGroup,
+    PreCheckoutQuery,
+    ContentType,
+)
 from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters import Text
 from aiogram.utils.exceptions import MessageToDeleteNotFound
+
 from src.middlewares import user_authorized_mw, throttling_mw
 from src.keyboards import user_authorized_kb
 from src.states import user_authorized_fsm
 from src.database import postgres_dbms
-from src.services import internal_functions, aiomoney, localization as loc
-from bot_init import bot, YOOMONEY_TOKEN
+from src.services import internal_functions, localization as loc, provisioner_client
+from bot_init import bot
 
 
 @user_authorized_mw.authorized_only()
@@ -121,52 +130,24 @@ async def sub_renewal_submenu_fsm_cancel(message: Message, state: FSMContext):
         await state.set_state(user_authorized_fsm.PaymentMenu.menu)
         await message.answer(loc.auth.msgs['cancel_payment'], parse_mode='HTML', reply_markup=user_authorized_kb.sub_renewal)
 
-
 @user_authorized_mw.authorized_only()
 @throttling_mw.antiflood(rate_limit=2)
 async def sub_renewal_verification(message: Message, state: FSMContext):
-    """Verify client's payments (per last hour) are successful according to YooMoney information."""
-    wallet = aiomoney.YooMoneyWallet(YOOMONEY_TOKEN)
-
-    # get client's initiated payments for last n minutes
+    """
+    Пробуем найти успешный платёж за последний час.
+    Нужен на случай, если бот не успел обработать SUCCESSFUL_PAYMENT.
+    """
     client_id = await postgres_dbms.get_clientID_by_telegramID(message.from_user.id)
-    client_payments_ids = await postgres_dbms.get_paymentIDs_last(client_id, minutes=60)
-    await message.answer(loc.auth.msgs['check_payment_hour'])
-    await bot.send_chat_action(message.from_user.id, 'typing')
+    last_payments = await postgres_dbms.get_paymentIDs_last(client_id, minutes=60)
 
-    is_payment_found = False
-    for [payment_id] in client_payments_ids:
+    for [payment_id] in last_payments:
+        if await postgres_dbms.get_payment_status(payment_id):
+            await message.answer(loc.auth.msgs["payment_already_processed"])
+            await state.finish()
+            return
 
-        # if payment wasn't added to db as successful and payment is successful according to Yoomoney:
-        if await postgres_dbms.get_payment_status(payment_id) == False and await wallet.check_payment_on_successful(payment_id):
+    await message.answer(loc.auth.msgs["payment_not_found"])
 
-            # update payment in db as successful
-            months_number = await postgres_dbms.get_payment_months_number(payment_id)
-            await postgres_dbms.update_payment_successful(payment_id, client_id, months_number)
-
-            # answer to a client
-            await state.set_state(user_authorized_fsm.PaymentMenu.menu)
-            await message.answer(loc.auth.msgs['payment_found'].format(payment_id), parse_mode='HTML', reply_markup=user_authorized_kb.sub_renewal)
-
-            # try to delete payment message
-            message_id = await postgres_dbms.get_payment_telegram_message_id(payment_id)
-            try:
-                await bot.delete_message(message.chat.id, message_id)
-
-            # if already deleted
-            except MessageToDeleteNotFound as _t:
-                pass
-            
-            finally:
-                # notify admin about successful payment and check referral reward for other client
-                await internal_functions.notify_admin_payment_success(client_id, months_number)
-                await internal_functions.check_referral_reward(client_id)
-
-                is_payment_found = True
-
-    if not is_payment_found:
-        await message.answer(loc.auth.msgs['cant_find_payments'])
-        await message.answer(loc.auth.msgs['restore_payments'])
 
 
 @user_authorized_mw.authorized_only()
@@ -640,7 +621,7 @@ async def show_project_rules(message: Message):
 async def restore_payments(message: Message):
     """Try to verify client's payments (per whole time) are successful according to YooMoney information."""
     # get client's initiated payments for all time
-    wallet = aiomoney.YooMoneyWallet(YOOMONEY_TOKEN)
+    #wallet = aiomoney.YooMoneyWallet(YOOMONEY_TOKEN)
     client_id = await postgres_dbms.get_clientID_by_telegramID(message.from_user.id)
     client_payments_ids = await postgres_dbms.get_paymentIDs(client_id)
 
@@ -676,6 +657,92 @@ async def restore_payments(message: Message):
 
     if not is_payment_found:
         await message.answer(loc.auth.msgs['cant_find_payments_restore'])
+
+async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
+    """
+    Telegram прислал pre_checkout_query перед оплатой Stars.
+    Просто подтверждаем.
+    """
+    await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
+
+
+@user_authorized_mw.authorized_only()
+async def process_successful_payment(message: Message, state: FSMContext):
+    """
+    Здесь уже пришла успешная оплата Stars (SUCCESSFUL_PAYMENT).
+    """
+    sp = message.successful_payment
+    if not sp or sp.currency != "XTR":
+        return
+
+    payload = sp.invoice_payload or ""
+    if not payload.startswith("sub_renewal:"):
+        # не наш платёж – игнорируем
+        return
+
+    try:
+        payment_id = int(payload.split(":", 1)[1])
+    except ValueError:
+        return
+
+    client_id = await postgres_dbms.get_clientID_by_telegramID(message.from_user.id)
+
+    # если уже обработали этот платеж – выходим
+    status = await postgres_dbms.get_payment_status(payment_id)
+    if status:
+        await message.answer(loc.auth.msgs["payment_already_processed"])
+        return
+
+    # узнаём, на сколько месяцев платёж
+    months = await postgres_dbms.get_payment_months_number(payment_id)
+
+    # отмечаем в БД платёж как успешный и продлеваем подписку
+    await postgres_dbms.update_payment_successful(payment_id, client_id, months)
+
+    # (опционально) начисление реферальных бонусов и уведомление админа
+    await internal_functions.check_referral_reward(client_id)
+    await internal_functions.notify_admin_about_success_payment(client_id, payment_id, months)
+
+    await message.answer(loc.auth.msgs["payment_successful"], reply_markup=user_authorized_kb.menu)
+
+    # Генерим WireGuard-конфиг через VPN-агента и шлём пользователю
+    # (пока без жёсткой привязки к OS/локации – берём дефолты с ноды)
+
+    # получаем текущую подписку клиента
+    sub_id, sub_title, _, _ = await postgres_dbms.get_subscription_info_by_clientID(client_id)
+
+    # дата окончания подписки из БД (используем как expires_at для агента)
+    expires_at = await postgres_dbms.get_subscription_expiration_date(message.from_user.id)
+    expires_at_iso = expires_at.isoformat() if expires_at else None
+
+    config_text = await provisioner_client.create_wireguard_config(
+        client_id=client_id,
+        telegram_id=message.from_user.id,
+        plan_title=sub_title,
+        expires_at_iso=expires_at_iso,
+    )
+
+    # формируем virtual-файл и отправляем как документ
+    buf = BytesIO(config_text.encode("utf-8"))
+    buf.name = f"vpn_{sub_title}_{client_id}.conf"
+
+    sent_msg = await bot.send_document(
+        chat_id=message.chat.id,
+        document=buf,
+        caption=loc.auth.msgs["config_caption"],
+    )
+
+    # сохраняем конфиг в таблицу configurations через postgres_dbms
+    # берём "android" и условную локацию "netherlands" как дефолт — можно подправить под ТЗ
+    file_id = sent_msg.document.file_id
+    await internal_functions.create_configuration(
+        client_id=client_id,
+        file_type="document",
+        flag_protocol="wireguard",
+        flag_location="netherlands",
+        flag_os="android",
+        telegram_file_id=file_id,
+    )
 
 
 def register_handlers_authorized_client(dp: Dispatcher):
@@ -737,3 +804,9 @@ def register_handlers_authorized_client(dp: Dispatcher):
     dp.register_message_handler(show_project_rules, commands=['rules'], state='*')
     dp.register_message_handler(restore_payments, commands=['restore_payments'], state='*')
     dp.register_message_handler(account_settings_chatgpt_mode, commands=['chatgpt_mode'], state='*')
+    dp.register_pre_checkout_query_handler(process_pre_checkout_query)
+    dp.register_message_handler(
+        process_successful_payment,
+        content_types=ContentType.SUCCESSFUL_PAYMENT,
+    )
+

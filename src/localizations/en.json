@@ -13,7 +13,11 @@
             "ref_promo_accepted": "Wow! A promo code has been accepted from <b>client {0}</b>, giving <b>{1} days</b> of free subscription!",
             "sub_info": "🌟 Connected <b>{0}</b> with <b>cost {1:g}</b>₽ per month.",
             "invalid_promo": "There is no such promo code! Try to enter it again",
-            "need_renew_sub": "❗️ <b>To get the first configuration, you need to renew your subscription</b>"
+            "need_renew_sub": "❗️ <b>To get the first configuration, you need to renew your subscription</b>",
+            "invoice_label": "Renew subscription “{0}” for {1} month(s)",
+            "invoice_created": "Invoice created. Pay it with Telegram Stars and I will extend your subscription automatically.",
+            "invoice_title": "Renew subscription “{0}”",
+            "invoice_description": "Subscription renewal for {0} month(s)."
         },
 
         "keyboard_buttons": {
@@ -149,7 +153,11 @@
                     "macos": "<b>The Shadowsocks-2022 protocol is currently used only by the testing team.</b>\n\nIf you are reading this message without being a tester, it means that the administrator made a mistake when creating the configuration. Write to him to clarify the problem!",
                     "linux": "<b>The Shadowsocks-2022 protocol is currently used only by the testing team.</b>\n\nIf you are reading this message without being a tester, it means that the administrator made a mistake when creating the configuration. Write to him to clarify the problem!"
                 }
-            }
+            },
+        "payment_already_processed": "This payment has already been processed ✅",
+        "payment_successful": "Payment successful, your subscription has been extended! 🎉",
+        "payment_not_found": "Could not find a paid invoice. If you are sure that you paid, please contact support.",
+        "config_caption": "Your VPN config. Import it into the WireGuard app."
         },
 
         "keyboard_buttons": {
